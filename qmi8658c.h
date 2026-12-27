@@ -347,7 +347,7 @@ extern unsigned char qmi8658_readStatus0(void);
 extern unsigned char qmi8658_readStatus1(void);
 extern float qmi8658_readTemp(void);
 extern void qmi8658_read_timestamp(unsigned int *tim_count);
-extern void qmi8658_read_xyz(float acc[3], float gyro[3]);
+extern bool qmi8658_read_xyz(float acc[3], float gyro[3]);
 extern void qmi8658_read_sensor_data(float acc[3], float gyro[3]);
 #if defined(QMI8658_USE_PEDOMETER)
 extern unsigned int qmi8658_read_pedometer(void);
@@ -360,7 +360,7 @@ void qmi8658_enable_amd(unsigned char enable, enum qmi8658_Interrupt int_map, un
 extern void qmi8658_config_fifo(unsigned char watermark,enum qmi8658_FifoSize size,enum qmi8658_FifoMode mode,enum qmi8658_Interrupt int_map);
 extern unsigned short qmi8658_read_fifo(unsigned char* data);
 #endif
-extern void qmi8658_send_ctl9cmd(enum qmi8658_Ctrl9Command cmd);
+extern bool qmi8658_send_ctl9cmd(enum qmi8658_Ctrl9Command cmd);
 
 /*qmi8658c-example*/
 void qmi8658c_example(void* parmeter);
