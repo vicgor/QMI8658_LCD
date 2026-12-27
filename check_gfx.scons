@@ -1,0 +1,14 @@
+"""Keep the board vendor's local Arduino_GFX dependency at the tested version."""
+
+from pathlib import Path
+
+Import("env")
+
+root = Path(env["PROJECT_DIR"]) / env.GetProjectOption("lib_extra_dirs")[0]
+manifest = root / "GFX_Library_for_Arduino" / "library.properties"
+if not manifest.is_file() or "version=1.5.6" not in manifest.read_text(
+    encoding="utf-8"
+).splitlines():
+    raise RuntimeError(
+        f"Expected Waveshare Arduino_GFX 1.5.6 at {manifest}. See docs/HARDWARE.md"
+    )
