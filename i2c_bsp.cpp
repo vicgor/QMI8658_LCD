@@ -4,8 +4,21 @@
 #include <cstring>
 
 static bool ready = false;
+static bool stopPending = false;
+
+void I2C_master_Stop(void) {
+    if (!ready && !stopPending) return;
+    ready = false;
+    stopPending = !Wire.end();
+    Serial.println(stopPending ? "I2C shutdown failed" : "I2C stopped");
+}
+
 bool I2C_master_Init(void) {
     if (ready) return true;
+    if (stopPending) {
+        I2C_master_Stop();
+        if (stopPending) return false;
+    }
     ready = Wire.begin(47, 48, 300000U);
     if (ready) Wire.setTimeOut(100);
     return ready;

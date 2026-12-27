@@ -262,7 +262,7 @@ static void displayUpdate(
     if (!data.valid)
     {
         for (int y : {70, 92, 114, 136, 184, 206, 228, 276})
-            gfx->fillRect(42, y, 128, 16, C_BLACK);
+            gfx->fillRect(42, y, 96, 16, C_BLACK);
         gfx->fillRect(0, 300, 170, 20, C_BLACK);
         drawText(20, 305, "IMU ERROR - RETRY", C_RED);
         firstUpdate = true;

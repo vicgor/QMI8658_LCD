@@ -1,5 +1,6 @@
 #include "imu_data.h"
 #include "accel_calibration.h"
+#include "imu_status.h"
 #include <stdio.h>
 #include "qmi8658c.h"
 #include "i2c_bsp.h"
@@ -578,8 +579,8 @@ bool qmi8658_read_xyz(float acc[3], float gyro[3])
 		qmi8658_delay_us(6);	// delay 6us
 	}
 #else
-	qmi8658_read_reg(Qmi8658Register_Status0, &status, 1);
-	if(status&0x03)
+	if (!qmi8658_read_reg(Qmi8658Register_Status0, &status, 1)) return false;
+	if (imuDataReady(status, g_imu.cfg.enSensors))
 	{
 		data_ready = 1;
 	}
@@ -1033,6 +1034,7 @@ void qmi8658c_example(void* parameter)
                 Serial.println("QMI8658 initialization failed, retrying");
                 data.valid = false;
                 xQueueOverwrite(imuQueue, &data);
+                I2C_master_Stop();
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 continue;
             }
@@ -1051,6 +1053,7 @@ void qmi8658c_example(void* parameter)
                 data.valid = false;
                 xQueueOverwrite(imuQueue, &data);
                 initialized = false;
+                I2C_master_Stop();
                 vTaskDelay(pdMS_TO_TICKS(2000));
             }
             else
