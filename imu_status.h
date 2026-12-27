@@ -24,6 +24,7 @@ struct ImuMonitor
     ImuStatus update(uint32_t now, bool received, bool valid, uint32_t timestamp)
     {
         newSample = received && valid && now - timestamp < staleMs;
+        if (state == ImuStatus::OFFLINE && !newSample) return state;
         if (received && !valid)
         {
             if (state == ImuStatus::INITIALIZING) reference = now;

@@ -19,6 +19,16 @@ int main() {
     ImuMonitor first(0);
     assert(first.update(10, true, false, 0) == S::ERROR);
     assert(first.update(1510, false, false, 0) == S::OFFLINE);
+    // Failed retries must not trigger a one-frame ERROR redraw while offline.
+    for (uint32_t now = 1520; now <= 4020; now += 10) {
+        const bool retryFailed = now == 2010 || now == 4010;
+        assert(first.update(now, retryFailed, false, 0) == S::OFFLINE);
+        assert(!first.newSample);
+    }
+    assert(first.update(4030, true, true, 3700) == S::OFFLINE);
+    assert(first.update(4040, true, true, 4040) == S::LIVE);
+    assert(first.newSample);
+    assert(first.update(4050, true, false, 0) == S::ERROR);
     ImuMonitor delayed(0);
     assert(delayed.update(900, true, true, 600) == S::STALE);
     assert(!delayed.newSample);
