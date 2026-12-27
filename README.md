@@ -29,8 +29,9 @@ in INITIALIZING and allows 5 seconds for reset and gyro calibration if the
 producer stays silent. The first valid sample starts LIVE (IMU CAL or IMU RAW).
 Sample age uses the producer timestamp and unsigned milliseconds. At 250 ms
 the LCD clears measurements and shows STALE. At 1500 ms it shows OFFLINE.
-An explicit failure immediately shows ERROR, even during startup. The next
-fresh valid sample restores LIVE. Only transitions redraw the status bar.
+An explicit failure immediately shows ERROR during startup or acquisition.
+Once OFFLINE, failed retries leave the status unchanged until a fresh valid
+sample restores LIVE. Only transitions redraw the status bar.
 
 The producer polls at roughly 50 ms intervals. It retries after 2000 ms on
 initialization or transport failure, or after 1000 ms without a complete
