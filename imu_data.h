@@ -17,6 +17,13 @@ struct IMUData
     float temperature;
 
     uint32_t timestamp;
+    bool valid;
+    bool calibrated;
+
+    float accelerationG() const
+    {
+        return sqrtf(ax * ax + ay * ay + az * az) / 9.80665f;
+    }
 };
 
 extern QueueHandle_t imuQueue;

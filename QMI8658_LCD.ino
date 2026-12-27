@@ -92,11 +92,6 @@ void setup()
         Serial.println("ERROR: LCD init failed");
     }
 
-    // Initialize I2C
-    I2C_master_Init();
-
-    Serial.println("I2C initialized");
-
     // Create measurement queue
     imuQueue = xQueueCreate(
         1,

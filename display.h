@@ -259,16 +259,16 @@ static void displayUpdate(
     }
 
     static bool firstUpdate = true;
+    if (!data.valid)
+    {
+        for (int y : {70, 92, 114, 136, 184, 206, 228, 276})
+            gfx->fillRect(42, y, 128, 16, C_BLACK);
+        gfx->fillRect(0, 300, 170, 20, C_BLACK);
+        drawText(20, 305, "IMU ERROR - RETRY", C_RED);
+        firstUpdate = true;
+        return;
+    }
 
-    // Total acceleration
-    float acceleration = sqrtf(
-        data.ax * data.ax +
-        data.ay * data.ay +
-        data.az * data.az
-    );
-
-    float accelerationG =
-        acceleration / 9.80665f;
 
     // Accelerometer
     drawValue(
@@ -292,7 +292,7 @@ static void displayUpdate(
     // Total acceleration in g
     drawValue(
         42, 136,
-        accelerationG,
+        data.accelerationG(),
         C_CYAN,
         3
     );
@@ -343,8 +343,8 @@ static void displayUpdate(
 
         drawText(
             20, 305,
-            "IMU DATA",
-            C_GREEN
+            data.calibrated ? "IMU CAL" : "IMU RAW",
+            data.calibrated ? C_GREEN : C_YELLOW
         );
 
         drawText(

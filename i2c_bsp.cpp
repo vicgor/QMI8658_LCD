@@ -4,18 +4,11 @@
 #include <cstring>
 
 static bool ready = false;
-void I2C_master_Init(void) {
-    if (ready) return;
+bool I2C_master_Init(void) {
+    if (ready) return true;
     ready = Wire.begin(47, 48, 300000U);
-    if (!ready) {
-        Serial.println("Wire.begin failed");
-        return;
-    }
-    Wire.setTimeOut(100);
-    uint8_t id = 0;
-    if (I2C_read_buff(0x6B, 0, &id, 1) == 0)
-        Serial.printf("QMI8658 at 0x6B WHO_AM_I=0x%02X\n", (unsigned)id);
-    else Serial.println("No I2C response at 0x6B");
+    if (ready) Wire.setTimeOut(100);
+    return ready;
 }
 
 uint8_t I2C_writr_buff(uint8_t addr,uint8_t reg,uint8_t *buf,uint8_t len) {

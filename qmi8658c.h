@@ -347,7 +347,7 @@ extern unsigned char qmi8658_readStatus0(void);
 extern unsigned char qmi8658_readStatus1(void);
 extern float qmi8658_readTemp(void);
 extern void qmi8658_read_timestamp(unsigned int *tim_count);
-extern void qmi8658_read_xyz(float acc[3], float gyro[3]);
+extern bool qmi8658_read_xyz(float acc[3], float gyro[3]);
 extern void qmi8658_read_sensor_data(float acc[3], float gyro[3]);
 #if defined(QMI8658_USE_PEDOMETER)
 extern unsigned int qmi8658_read_pedometer(void);

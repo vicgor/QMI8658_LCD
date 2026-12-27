@@ -1,4 +1,5 @@
 #include "imu_data.h"
+#include "accel_calibration.h"
 #include <stdio.h>
 #include "qmi8658c.h"
 #include "i2c_bsp.h"
@@ -6,10 +7,12 @@
 #include "freertos/FreeRTOS.h"
 #include "esp_log.h"
 
-static char *tag = "qmi8658c";
+// The sensor task owns the driver. Latch errors across void configuration helpers.
+static bool ioFailed = false;
+static const char *tag = "qmi8658c";
 
 //#define QMI8658_UINT_MG_DPS
-#define M_PI			(3.14159265358979323846f)
+constexpr float kPi = 3.14159265358979323846f;
 #define ONE_G			(9.807f)
 #define QFABS(x)		(((x)<0.0f)?(-1.0f*(x)):(x))
 
@@ -22,37 +25,43 @@ static qmi8658_cali g_cali;
 unsigned char qmi8658_write_reg(unsigned char reg, unsigned char value)
 {
 	uint8_t buf = value;
-  if(I2C_writr_buff(0x6b,reg,&buf,1) != ESP_OK)
+  if(I2C_writr_buff(g_imu.slave,reg,&buf,1) != ESP_OK)
 	{
 		ESP_LOGW(tag,"qmi8658c_send failed\n");
+		ioFailed = true;
+		return 0;
 	}
 	return 1;
 }
 
 unsigned char qmi8658_write_regs(unsigned char reg, unsigned char *value, unsigned char len)
 {
-  if(I2C_writr_buff(0x6b,reg,value,len) != ESP_OK)
+  if(I2C_writr_buff(g_imu.slave,reg,value,len) != ESP_OK)
 	{
 		ESP_LOGW(tag,"qmi8658c_Sends failed\n");
+		ioFailed = true;
+		return 0;
 	}
 	return 1;
 }
 
 unsigned char qmi8658_read_reg(unsigned char reg, unsigned char* buf, unsigned short len)
 {
-  if(I2C_read_buff(0x6b,reg,buf,len) != ESP_OK)
+  if(len > 128 || I2C_read_buff(g_imu.slave,reg,buf,len) != ESP_OK)
 	{
 		ESP_LOGW(tag,"qmi8658c_read failed\n");
+		ioFailed = true;
+		return 0;
 	}
   return 1;
 }
 void qmi8658_delay(unsigned int ms)
 {
-  vTaskDelay(ms);
+  vTaskDelay(pdMS_TO_TICKS(ms));
 }
 void qmi8658_delay_us(unsigned int us)
 {
-	vTaskDelay(us);
+	delayMicroseconds(us);
 }
 void qmi8658_axis_convert(float data_a[3], float data_g[3], int layout)
 {
@@ -550,13 +559,13 @@ void qmi8658_read_sensor_data(float acc[3], float gyro[3])
 	gyro[2] = (float)(raw_gyro_xyz[2]*1.0f)/g_imu.ssvt_g;
 #else
 	// rad/s
-	gyro[0] = (float)(raw_gyro_xyz[0]*M_PI)/(g_imu.ssvt_g*180);		// *pi/180
-	gyro[1] = (float)(raw_gyro_xyz[1]*M_PI)/(g_imu.ssvt_g*180);
-	gyro[2] = (float)(raw_gyro_xyz[2]*M_PI)/(g_imu.ssvt_g*180);
+	gyro[0] = (float)(raw_gyro_xyz[0]*kPi)/(g_imu.ssvt_g*180);		// *pi/180
+	gyro[1] = (float)(raw_gyro_xyz[1]*kPi)/(g_imu.ssvt_g*180);
+	gyro[2] = (float)(raw_gyro_xyz[2]*kPi)/(g_imu.ssvt_g*180);
 #endif
 }
 
-void qmi8658_read_xyz(float acc[3], float gyro[3])
+bool qmi8658_read_xyz(float acc[3], float gyro[3])
 {
 	unsigned char	status;
 	unsigned char data_ready = 0;
@@ -590,16 +599,7 @@ void qmi8658_read_xyz(float acc[3], float gyro[3])
 		g_imu.imu[4] = gyro[1];
 		g_imu.imu[5] = gyro[2];
 	}
-	else
-	{
-		acc[0] = g_imu.imu[0];
-		acc[1] = g_imu.imu[1];
-		acc[2] = g_imu.imu[2];
-		gyro[0] = g_imu.imu[3];
-		gyro[1] = g_imu.imu[4];
-		gyro[2] = g_imu.imu[5];
-		qmi8658_log("data ready fail!\n");
-	}
+	return data_ready && !ioFailed;
 }
 
 
@@ -683,7 +683,7 @@ unsigned char qmi8658_get_id(void)
 {
 	unsigned char qmi8658_chip_id = 0x00;
 	unsigned char qmi8658_revision_id = 0x00;
-	unsigned char qmi8658_slave[2] = {QMI8658_SLAVE_ADDR_L, QMI8658_SLAVE_ADDR_H};
+	unsigned char qmi8658_slave[2] = {QMI8658_SLAVE_ADDR_H, QMI8658_SLAVE_ADDR_L};
 	int retry = 0;
 	unsigned char iCount = 0;
 	unsigned char firmware_id[3];
@@ -701,6 +701,8 @@ unsigned char qmi8658_get_id(void)
 		}
 		if(qmi8658_chip_id == 0x05)
 		{
+			// A successful probe supersedes failed address attempts.
+			ioFailed = false;
 			qmi8658_on_demand_cali();
 
 			g_imu.cfg.ctrl8_value = 0xc0;
@@ -996,7 +998,7 @@ unsigned char qmi8658_init(void)
 #if defined(QMI8658_USE_CALI)
 		memset(&g_cali, 0, sizeof(g_cali));
 #endif
-		return 1;
+		return !ioFailed;
 	}
 	else
 	{
@@ -1015,23 +1017,53 @@ void qmi8658c_example(void* parameter)
     float temp = 0;
 
     IMUData data = {};
+    AccelCalibration cal = {};
+    data.calibrated = loadAccelCalibration(cal);
 
-    qmi8658_init();
-
-    vTaskDelay(pdMS_TO_TICKS(1000));
-
-    printf("QMI8658 initialized\n");
-
+    bool initialized = false;
     uint32_t lastSerial = 0;
+    uint32_t lastSample = 0;
 
     for (;;)
     {
-        // Read sensor
-        qmi8658_read_xyz(acc, gyro);
+        if (!initialized)
+        {
+            if (!I2C_master_Init() || !qmi8658_init())
+            {
+                Serial.println("QMI8658 initialization failed, retrying");
+                data.valid = false;
+                xQueueOverwrite(imuQueue, &data);
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+            initialized = true;
+            lastSample = millis();
+            Serial.printf("QMI8658 initialized at 0x%02X\n", g_imu.slave);
+        }
 
-        temp = qmi8658_readTemp();
+        const bool fresh = qmi8658_read_xyz(acc, gyro);
+        if (fresh) temp = qmi8658_readTemp();
+        if (!fresh || ioFailed)
+        {
+            if (ioFailed || millis() - lastSample >= 1000)
+            {
+                Serial.println(ioFailed ? "QMI8658 I2C failure" : "QMI8658 data timeout");
+                data.valid = false;
+                xQueueOverwrite(imuQueue, &data);
+                initialized = false;
+                vTaskDelay(pdMS_TO_TICKS(2000));
+            }
+            else
+            {
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+            continue;
+        }
+        lastSample = millis();
+        data.valid = true;
 
         // Accelerometer
+        if (data.calibrated) cal.apply(acc);
         data.ax = acc[0];
         data.ay = acc[1];
         data.az = acc[2];
@@ -1061,17 +1093,17 @@ void qmi8658c_example(void* parameter)
         {
             lastSerial = data.timestamp;
 
-            printf(
+            Serial.printf(
                 "x:%.3f y:%.3f z:%.3f "
                 "gyro_x:%.4f gyro_y:%.4f gyro_z:%.4f "
-                "Temp:%.2f\n",
+                "Temp:%.2f G:%.4f %s\n",
                 data.ax,
                 data.ay,
                 data.az,
                 data.gx,
                 data.gy,
                 data.gz,
-                data.temperature
+                data.temperature, data.accelerationG(), data.calibrated ? "CAL" : "RAW"
             );
         }
 
