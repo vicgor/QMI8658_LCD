@@ -23,6 +23,8 @@ struct AccelCalibration
     }
 };
 
+static_assert(sizeof(AccelCalibration) == 24, "accel_v1 must occupy 24 bytes");
+
 inline bool loadAccelCalibration(AccelCalibration& cal)
 {
     // Enable only when provisioning the board measured with this fit.

@@ -429,43 +429,31 @@ void qmi8658_config_gyro(enum qmi8658_GyrRange range, enum qmi8658_GyrOdr odr, e
 }
 
 
-void qmi8658_send_ctl9cmd(enum qmi8658_Ctrl9Command cmd)
+// QMI8658C rev 0.9, section 5.9: STATUSINT bit 7 acknowledges CTRL9.
+static bool waitCommandDone(bool expected)
 {
-	unsigned char	status1 = 0x00;
-	unsigned short count=0;
+    const uint32_t start = millis();
+    do
+    {
+        uint8_t status = 0;
+        if (!qmi8658_read_reg(Qmi8658Register_StatusInt, &status, 1)) return false;
+        if (uint32_t(millis() - start) >= 100) break;
+        if (bool(status & 0x80) == expected) return true;
+        qmi8658_delay(1);
+    } while (uint32_t(millis() - start) < 100);
+    ioFailed = true;
+    Serial.println("QMI8658 CTRL9 timeout");
+    return false;
+}
 
-	qmi8658_write_reg(Qmi8658Register_Ctrl9, (unsigned char)cmd);	// write commond to ctrl9
-#if 1 //defined(QMI8658_NEW_FIRMWARE)
-	unsigned char status_reg = Qmi8658Register_StatusInt;	
-	unsigned char cmd_done = 0x80;
-	//unsigned char status_reg = Qmi8658Register_Status1;
-	//unsigned char cmd_done = 0x01;
-
-	qmi8658_read_reg(status_reg, &status1, 1);
-	while(((status1&cmd_done)!=cmd_done)&&(count++<100))		// read statusINT until bit7 is 1
-	{
-		qmi8658_delay(1);
-		qmi8658_read_reg(status_reg, &status1, 1);
-	}
-	//qmi8658_log("ctrl9 cmd done1 count=%d\n",count);
-
-	qmi8658_write_reg(Qmi8658Register_Ctrl9, qmi8658_Ctrl9_Cmd_NOP);	// write commond  0x00 to ctrl9
-	count = 0;
-	qmi8658_read_reg(status_reg, &status1, 1);
-	while(((status1&cmd_done)==cmd_done)&&(count++<100))		// read statusINT until bit7 is 0
-	{
-		qmi8658_delay(1);	// 1 ms
-		qmi8658_read_reg(status_reg, &status1, 1);
-	}
-	//qmi8658_log("ctrl9 cmd done2 count=%d\n",count);
-#else
-	while(((status1&QMI8658_STATUS1_CMD_DONE)==0)&&(count++<100))
-	{
-		qmi8658_delay(1);
-		qmi8658_read_reg(Qmi8658Register_Status1, &status1, sizeof(status1));
-	}
-#endif
-
+bool qmi8658_send_ctl9cmd(enum qmi8658_Ctrl9Command cmd)
+{
+    if (!qmi8658_write_reg(Qmi8658Register_Ctrl9, cmd)) return false;
+    // Keep the existing gyro calibration settling time before checking completion.
+    if (cmd == qmi8658_Ctrl9_Cmd_On_Demand_Cali) qmi8658_delay(2200);
+    return waitCommandDone(true) &&
+           qmi8658_write_reg(Qmi8658Register_Ctrl9, qmi8658_Ctrl9_Cmd_NOP) &&
+           waitCommandDone(false);
 }
 
 unsigned char qmi8658_readStatusInt(void)
@@ -637,16 +625,13 @@ void qmi8658_dump_reg(void)
 //	qmi8658_delay(5);
 //}
 
-void qmi8658_on_demand_cali(void)
+static bool qmi8658_on_demand_cali()
 {
-	qmi8658_log("qmi8658_on_demand_cali start\n");
-	qmi8658_write_reg(Qmi8658Register_Reset, 0xb0);
-	qmi8658_delay(10);	// delay
-	qmi8658_write_reg(Qmi8658Register_Ctrl9, (unsigned char)qmi8658_Ctrl9_Cmd_On_Demand_Cali);
-	qmi8658_delay(2200);	// delay 2000ms above
-	qmi8658_write_reg(Qmi8658Register_Ctrl9, (unsigned char)qmi8658_Ctrl9_Cmd_NOP);
-	qmi8658_delay(100);	// delay
-	qmi8658_log("qmi8658_on_demand_cali done\n");
+    if (!qmi8658_write_reg(Qmi8658Register_Reset, 0xb0)) return false;
+    qmi8658_delay(10);
+    if (!qmi8658_send_ctl9cmd(qmi8658_Ctrl9_Cmd_On_Demand_Cali)) return false;
+    qmi8658_delay(100);
+    return true;
 }
 
 void qmi8658_config_reg(unsigned char low_power)
@@ -704,7 +689,7 @@ unsigned char qmi8658_get_id(void)
 		{
 			// A successful probe supersedes failed address attempts.
 			ioFailed = false;
-			qmi8658_on_demand_cali();
+			if (!qmi8658_on_demand_cali()) return 0;
 
 			g_imu.cfg.ctrl8_value = 0xc0;
 			//QMI8658_INT1_ENABLE, QMI8658_INT2_ENABLE
@@ -1011,62 +996,56 @@ unsigned char qmi8658_init(void)
 
 /* QMI8658 sensor task */
 
-void qmi8658c_example(void* parameter)
+// One iteration returns the delay until the next attempt. Only complete
+// measurements leave this function as valid, including after a retry.
+struct SensorRecovery
 {
-    float acc[3] = {0};
-    float gyro[3] = {0};
-    float temp = 0;
-
-    IMUData data = {};
-    AccelCalibration cal = {};
-    data.calibrated = loadAccelCalibration(cal);
-
     bool initialized = false;
-    uint32_t lastSerial = 0;
     uint32_t lastSample = 0;
+    uint32_t lastSerial = 0;
 
-    for (;;)
+    uint32_t retry()
+    {
+        IMUData error = {};
+        xQueueOverwrite(imuQueue, &error);
+        initialized = false;
+        I2C_master_Stop();
+        return 2000;
+    }
+
+    uint32_t step(const AccelCalibration* cal)
     {
         if (!initialized)
         {
             if (!I2C_master_Init() || !qmi8658_init())
             {
                 Serial.println("QMI8658 initialization failed, retrying");
-                data.valid = false;
-                xQueueOverwrite(imuQueue, &data);
-                I2C_master_Stop();
-                vTaskDelay(pdMS_TO_TICKS(2000));
-                continue;
+                return retry();
             }
             initialized = true;
             lastSample = millis();
             Serial.printf("QMI8658 initialized at 0x%02X\n", g_imu.slave);
         }
 
+        float acc[3] = {}, gyro[3] = {};
         const bool fresh = qmi8658_read_xyz(acc, gyro);
-        if (fresh) temp = qmi8658_readTemp();
-        if (!fresh || ioFailed)
+        const uint32_t sampledAt = millis();
+        const float temp = fresh ? qmi8658_readTemp() : 0;
+        const uint32_t now = millis();
+        if (ioFailed || (!fresh && now - lastSample >= 1000))
         {
-            if (ioFailed || millis() - lastSample >= 1000)
-            {
-                Serial.println(ioFailed ? "QMI8658 I2C failure" : "QMI8658 data timeout");
-                data.valid = false;
-                xQueueOverwrite(imuQueue, &data);
-                initialized = false;
-                I2C_master_Stop();
-                vTaskDelay(pdMS_TO_TICKS(2000));
-            }
-            else
-            {
-                vTaskDelay(pdMS_TO_TICKS(50));
-            }
-            continue;
+            Serial.println(ioFailed ? "QMI8658 I2C failure" : "QMI8658 data timeout");
+            return retry();
         }
-        lastSample = millis();
+        if (!fresh) return 50;
+        lastSample = sampledAt;
+
+        IMUData data = {};
         data.valid = true;
 
         // Accelerometer
-        if (data.calibrated) cal.apply(acc);
+        data.calibrated = cal != nullptr;
+        if (cal) cal->apply(acc);
         data.ax = acc[0];
         data.ay = acc[1];
         data.az = acc[2];
@@ -1079,18 +1058,8 @@ void qmi8658c_example(void* parameter)
         // Temperature
         data.temperature = temp;
 
-        // Timestamp
-        data.timestamp = millis();
-
-        // Send latest measurement to display
-        if (imuQueue != nullptr)
-        {
-            xQueueOverwrite(
-                imuQueue,
-                &data
-            );
-        }
-
+        data.timestamp = sampledAt;
+        xQueueOverwrite(imuQueue, &data);
         // Serial output every second
         if (data.timestamp - lastSerial >= 1000)
         {
@@ -1109,8 +1078,18 @@ void qmi8658c_example(void* parameter)
                 data.temperature, data.accelerationG(), data.calibrated ? "CAL" : "RAW"
             );
         }
+        return 50;
+    }
+};
 
-        // Approximately 20 Hz
-        vTaskDelay(pdMS_TO_TICKS(50));
+void qmi8658c_example(void* parameter)
+{
+    AccelCalibration cal = {};
+    const bool calibrated = loadAccelCalibration(cal);
+    SensorRecovery sensor;
+    for (;;)
+    {
+        const uint32_t delayMs = sensor.step(calibrated ? &cal : nullptr);
+        vTaskDelay(pdMS_TO_TICKS(delayMs));
     }
 }

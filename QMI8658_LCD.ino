@@ -8,6 +8,7 @@
 #include "freertos/queue.h"
 
 #include "imu_data.h"
+#include "imu_status.h"
 #include "display.h"
 
 // ========================================
@@ -140,16 +141,12 @@ void setup()
 
 void loop()
 {
-    IMUData data;
-
-    if (xQueueReceive(
-        imuQueue,
-        &data,
-        pdMS_TO_TICKS(100)
-    ) == pdTRUE)
-    {
-        displayUpdate(data);
-    }
-
-    delay(1);
+    static ImuMonitor monitor(millis());
+    IMUData data = {};
+    const bool received = xQueueReceive(imuQueue, &data, pdMS_TO_TICKS(10)) == pdTRUE;
+    const ImuStatus previous = monitor.state;
+    const uint32_t now = millis();
+    const ImuStatus status = monitor.update(now, received, data.valid, data.timestamp);
+    if (status != previous || monitor.newSample)
+        displayUpdate(data, status, status != previous);
 }

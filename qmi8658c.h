@@ -360,7 +360,7 @@ void qmi8658_enable_amd(unsigned char enable, enum qmi8658_Interrupt int_map, un
 extern void qmi8658_config_fifo(unsigned char watermark,enum qmi8658_FifoSize size,enum qmi8658_FifoMode mode,enum qmi8658_Interrupt int_map);
 extern unsigned short qmi8658_read_fifo(unsigned char* data);
 #endif
-extern void qmi8658_send_ctl9cmd(enum qmi8658_Ctrl9Command cmd);
+extern bool qmi8658_send_ctl9cmd(enum qmi8658_Ctrl9Command cmd);
 
 /*qmi8658c-example*/
 void qmi8658c_example(void* parmeter);

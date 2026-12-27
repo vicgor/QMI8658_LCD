@@ -5,6 +5,7 @@
 #include <math.h>
 
 #include "imu_data.h"
+#include "imu_status.h"
 
 // ========================================
 // Display configuration
@@ -236,7 +237,7 @@ static bool displayInit()
 
     drawText(
         8, 305,
-        "WAITING FOR IMU...",
+        "IMU INITIALIZING",
         C_YELLOW
     );
 
@@ -250,7 +251,7 @@ static bool displayInit()
 // ========================================
 
 static void displayUpdate(
-    const IMUData& data
+    const IMUData& data, ImuStatus status, bool changed
 )
 {
     if (!displayReady)
@@ -258,14 +259,14 @@ static void displayUpdate(
         return;
     }
 
-    static bool firstUpdate = true;
-    if (!data.valid)
+    if (status != ImuStatus::LIVE)
     {
         for (int y : {70, 92, 114, 136, 184, 206, 228, 276})
             gfx->fillRect(42, y, 96, 16, C_BLACK);
         gfx->fillRect(0, 300, 170, 20, C_BLACK);
-        drawText(20, 305, "IMU ERROR - RETRY", C_RED);
-        firstUpdate = true;
+        const char* message = status == ImuStatus::STALE ? "IMU STALE" :
+                              status == ImuStatus::ERROR ? "IMU ERROR - RETRY" : "IMU OFFLINE";
+        drawText(20, 305, message, status == ImuStatus::STALE ? C_YELLOW : C_RED);
         return;
     }
 
@@ -327,7 +328,7 @@ static void displayUpdate(
     );
 
     // Status
-    if (firstUpdate)
+    if (changed)
     {
         gfx->fillRect(
             0, 300,
@@ -353,6 +354,5 @@ static void displayUpdate(
             C_SILVER
         );
 
-        firstUpdate = false;
     }
 }
