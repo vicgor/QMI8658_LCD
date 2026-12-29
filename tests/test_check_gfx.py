@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import runpy
 import sys
 import unittest
@@ -32,13 +33,18 @@ class CheckGfxTest(unittest.TestCase):
         return path
 
     def link(
-        self, directory: str, target: Path, name: str = "copy", cwd: str | None = None
+        self,
+        directory: str,
+        target: Path,
+        name: str = "copy",
+        cwd: str | None = None,
+        **spec_fields: object,
     ) -> Path:
         path = self.project / directory / f"{name}.pio-link"
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "cwd": str(self.project) if cwd is None else cwd,
-            "spec": {"uri": f"symlink://{target}"},
+            "spec": {"uri": f"symlink://{target}", **spec_fields},
         }
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
@@ -145,25 +151,61 @@ class CheckGfxTest(unittest.TestCase):
 
     def test_valid_requirements(self) -> None:
         target = self.manifest("external", "version=1.5.6")
-        link = self.link("libs", target.parent)
-        data = json.loads(link.read_text(encoding="utf-8"))
+        self.link("libs", target.parent)
         self.check(["libs"])  # Omitted requirements
-        for value in (None, "", "*", "^1.5.0", ">=1.5.0,<2.0.0"):
+        for value in (
+            None,
+            "",
+            "*",
+            "^1.5.0",
+            "1.5.6",
+            "~1.5.0",
+            "!=1.5.5",
+            ">=1.5.0,<2.0.0",
+            "<1.0.0",
+        ):
             with self.subTest(requirements=value):
-                data["spec"]["requirements"] = value
-                link.write_text(json.dumps(data), encoding="utf-8")
+                self.link("libs", target.parent, requirements=value)
                 self.check(["libs"])
+
+    def test_requirements_validate_syntax_only(self) -> None:
+        for version, constraint, fails in (
+            ("1.5.6", ">=2.0.0", False),
+            ("1.5.5", ">=1.0.0", True),
+        ):
+            with self.subTest(version=version, requirements=constraint):
+                target = self.manifest(version, f"version={version}")
+                link = self.link("libs", target.parent, requirements=constraint)
+                message = self.check(["libs"], fails=fails)
+                if fails:
+                    self.assertIn(f"{link} -> {target}: version={version}", message)
+                    self.assertNotIn("invalid .pio-link", message)
 
     def test_invalid_requirements(self) -> None:
         self.manifest("libs", "version=1.5.6")
-        link = self.link("libs", Path("missing"))
-        data = json.loads(link.read_text(encoding="utf-8"))
-        for value in ("not-a-version", " ", ">=", "1.5.6 || 2.0.0"):
-            with self.subTest(requirements=value):
-                data["spec"]["requirements"] = value
-                link.write_text(json.dumps(data), encoding="utf-8")
+        existing = self.manifest("external", "version=1.5.6").parent
+        missing = Path("missing")
+        for target, value in (
+            (existing, "not-a-version"),
+            (missing, "not-a-version"),
+            (missing, " "),
+            (missing, "\t"),
+            (missing, "\n"),
+            (missing, "\r\n"),
+            (missing, "   "),
+            (missing, " \t "),
+            (missing, " 1.5.6"),
+            (missing, "1.5.6 "),
+            (missing, " >=1.5.0"),
+            (missing, ">=1.5.0, <2.0.0"),
+            (missing, ">="),
+            (missing, "1.5.6 || 2.0.0"),
+        ):
+            with self.subTest(target=target, requirements=value):
+                link = self.link("libs", target, requirements=value)
                 message = self.check(["libs"], fails=True)
-                self.assertIn(f"{link}: invalid .pio-link: spec.requirements:", message)
+                prefix = f"{link}: invalid .pio-link: spec.requirements:"
+                self.assertRegex(message, re.escape(prefix) + r"[ \t]+\S")
                 self.assertNotIn("Traceback", message)
                 self.assertNotIn("skipping broken link", message)
 
@@ -177,7 +219,13 @@ class CheckGfxTest(unittest.TestCase):
             ("unexpected", True),
             ("owner", 1),
             ("name", []),
+            ("requirements", False),
+            ("requirements", True),
+            ("requirements", 0),
+            ("requirements", 1),
+            ("requirements", []),
             ("requirements", {}),
+            ("requirements", ["1.5.6"]),
             ("id", "42"),
             ("id", True),
             ("id", 1.5),
