@@ -6,21 +6,82 @@ from pathlib import Path
 Import("env")
 
 expected = "version=1.5.6"
+
+
+def inspect_library(folder):
+    manifest = folder / "library.properties"
+    candidate = (
+        folder.name == "GFX_Library_for_Arduino"
+        or (folder / "src/Arduino_GFX_Library.h").is_file()
+        or (folder / "Arduino_GFX_Library.h").is_file()
+    )
+    try:
+        data = manifest.read_bytes()
+    except OSError as error:
+        if candidate:
+            return False, f"{manifest}: {error}"
+        return None
+
+    decode_error = None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeError as error:
+        # Recover only the library identity, never trust a lossy version.
+        decode_error = str(error)
+        text = data.decode("utf-8-sig", errors="replace")
+
+    versions = []
+    for line in text.splitlines():
+        key, _, value = line.partition("=")
+        if (
+            key.strip() == "name"
+            and value.strip().casefold() == "gfx library for arduino"
+        ):
+            candidate = True
+        if decode_error is None and key.strip() == "version":
+            versions.append(f"version={value.strip()}")
+    if not candidate:
+        return None
+    if decode_error is not None:
+        return False, f"{manifest}: {decode_error}"
+    details = ", ".join(versions) or "missing version"
+    return versions == [expected], f"{manifest}: {details}"
+
+
 checked = []
+found = False
+invalid = False
 for directory in env.GetProjectOption("lib_extra_dirs", []):
-    root = Path(directory)
+    root = Path(directory).expanduser()
     if not root.is_absolute():
         root = Path(env["PROJECT_DIR"]) / root
-    manifest = root / "GFX_Library_for_Arduino" / "library.properties"
-    checked.append(str(manifest))
     try:
-        if expected in manifest.read_text(encoding="utf-8").splitlines():
-            break
-    except (OSError, UnicodeError):
+        folders = sorted(root.iterdir())
+    except FileNotFoundError:
+        checked.append(str(root))
+        print(f"Warning: skipping missing lib_extra_dirs path: {root}", file=sys.stderr)
         continue
-else:
+    except OSError as error:
+        checked.append(f"{root}: {error}")
+        invalid = True
+        continue
+
+    checked.append(str(root))
+    for folder in folders:
+        if not folder.is_dir() or folder.name == "__cores__":
+            continue
+        result = inspect_library(folder)
+        if result is not None:
+            found = True
+            valid, details = result
+            checked.append(details)
+            if not valid:
+                invalid = True
+
+if not found or invalid:
     print(
-        f"Expected Waveshare Arduino_GFX {expected}. See docs/HARDWARE.md.\n"
+        f"Expected Waveshare Arduino_GFX {expected} in every detected copy. "
+        "See docs/HARDWARE.md.\n"
         "Checked paths:\n  " + "\n  ".join(checked or ["(no lib_extra_dirs)"]),
         file=sys.stderr,
     )

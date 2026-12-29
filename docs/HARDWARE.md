@@ -56,7 +56,18 @@ Use PlatformIO Core 6.2.0 and the sibling Waveshare checkout linked above
 at commit `0d79f909069ebe40ef653fd8fc2cc2485a771480`. The pre-build check
 requires GFX Library for Arduino 1.5.6 under
 `../ESP32-S3-LCD-1.9/01_Arduino_Libraries/GFX_Library_for_Arduino`.
-Use an unmodified vendor library. The check reads its declared version.
+Use an unmodified vendor library. The check scans the immediate library
+directories under every `lib_extra_dirs` entry. The scan covers only these
+roots and excludes the project's `lib/`, `.pio/libdeps` and global PlatformIO
+library storage. The check recognizes the vendor folder, the manifest
+name `GFX Library for Arduino` (case-insensitive), or a public
+`Arduino_GFX_Library.h` at the library root or under `src/`. Renaming a
+folder cannot hide a conflicting copy with that name or header.
+Missing search paths are skipped with a warning on stderr showing the full
+path. The check must find at least one candidate. Every candidate must have
+a readable UTF-8 manifest with exactly one `version=1.5.6` declaration.
+Whitespace around the key and value is ignored. Conflicting versions fail
+the build regardless of directory order.
 
 The shared environment pins Espressif32 6.9.0, Arduino-ESP32 2.0.17
 (`3.20017.241212+sha.dcc1105b`, bundled Wire 2.0.0), esptool 4.5.1
