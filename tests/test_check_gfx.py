@@ -1,6 +1,7 @@
 """Exercise the actual PlatformIO pre-script without starting a firmware build."""
 
 import io
+import json
 import runpy
 import sys
 import unittest
@@ -30,6 +31,18 @@ class CheckGfxTest(unittest.TestCase):
         path.write_text(f"name={name}\n{version}\n", encoding="utf-8")
         return path
 
+    def link(
+        self, directory: str, target: Path, name: str = "copy", cwd: str | None = None
+    ) -> Path:
+        path = self.project / directory / f"{name}.pio-link"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "cwd": str(self.project) if cwd is None else cwd,
+            "spec": {"uri": f"symlink://{target}"},
+        }
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
     def check(
         self, paths: list[str], *, fails: bool = False, expected_stderr: str = ""
     ) -> str:
@@ -57,6 +70,90 @@ class CheckGfxTest(unittest.TestCase):
     def test_conflict_in_either_order(self) -> None:
         old = self.manifest("old", "version=1.5.5")
         self.assert_conflict(old)
+
+    def test_link_conflict_in_either_order(self) -> None:
+        old = self.manifest("external", "version=1.5.5", "renamed")
+        link = self.link("old", old.parent.relative_to(self.project))
+        good = self.manifest("good", "version=1.5.6")
+        for paths in (["old", "good"], ["good", "old"]):
+            with self.subTest(paths=paths):
+                message = self.check(paths, fails=True)
+                self.assertIn(f"{link} -> {old}: version=1.5.5", message)
+                self.assertIn(f"{good}: version=1.5.6", message)
+
+    def test_absolute_link_and_matching_copy(self) -> None:
+        target = self.manifest("external", "version=1.5.6")
+        self.link("libs", target.parent)
+        self.check(["libs"])
+        self.manifest("libs", "version=1.5.6")
+        other = self.manifest("external", "version=2", "other", name="Other")
+        self.link("unrelated", other.parent)
+        self.check(["libs", "unrelated"])
+
+    def test_linked_header_requires_manifest(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        target = self.project / "fork"
+        (target / "src").mkdir(parents=True)
+        (target / "src/Arduino_GFX_Library.h").touch()
+        link = self.link("libs", target)
+        self.assertIn(str(link), self.check(["libs"], fails=True))
+
+    def test_broken_link(self) -> None:
+        self.manifest("good", "version=1.5.6")
+        link = self.link("libs", Path("missing"))
+        warning = (
+            f"Warning: skipping broken link: {link} -> {self.project / 'missing'}\n"
+        )
+        self.check(["libs", "good"], expected_stderr=warning)
+        self.assertIn(warning, self.check(["libs"], fails=True))
+
+    def test_link_to_regular_file(self) -> None:
+        target = self.manifest("libs", "version=1.5.6")
+        link = self.link("libs", target)
+        warning = f"Warning: skipping broken link: {link} -> {target}\n"
+        self.check(["libs"], expected_stderr=warning)
+
+    def test_directory_with_link_suffix(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        old = self.manifest("libs", "version=1.5.5", "x.pio-link")
+        message = self.check(["libs"], fails=True)
+        self.assertIn(f"{old}: version=1.5.5", message)
+
+    def test_broken_link_in_conflict_report(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        old = self.manifest("external", "version=1.5.5")
+        self.link("libs", old.parent, name="old")
+        broken = self.link("libs", Path("missing"), cwd=str(old.parent))
+        target = old.parent / "missing"
+        message = self.check(["libs"], fails=True)
+        checked = message.partition("Checked paths:\n")[2]
+        self.assertIn(f"{old}: version=1.5.5", checked)
+        self.assertIn(f"{broken} -> {target}: skipped, not a directory", checked)
+
+    def test_malformed_links(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        link = self.project / "libs" / "copy.pio-link"
+        for content in (
+            b"\xff",
+            b"{",
+            b"[]",
+            b"{}",
+            b'{"spec":{"uri":42}}',
+            b'{"spec":{"uri":"file://other"}}',
+            b'{"spec":{"uri":"symlink://"}}',
+            b'{"spec":{"uri":"symlink://relative"}}',
+            b'{"cwd":"relcwd","spec":{"uri":"symlink://relative"}}',
+            rb'{"spec":{"uri":"symlink://bad\u0000target"}}',
+            json.dumps(
+                {"cwd": f"{self.project}\x00", "spec": {"uri": "symlink://relative"}}
+            ).encode(),
+            b"[" * 200_000,
+        ):
+            with self.subTest(content=content[:100]):
+                link.write_bytes(content)
+                message = self.check(["libs"], fails=True)
+                self.assertIn(f"{link}: invalid .pio-link: ", message)
+                self.assertNotIn("Traceback", message)
 
     def test_renamed_conflict_in_either_order(self) -> None:
         old = self.manifest("old", "version=1.5.5", "Arduino_GFX-master")

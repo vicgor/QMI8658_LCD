@@ -69,6 +69,16 @@ a readable UTF-8 manifest with exactly one `version=1.5.6` declaration.
 Whitespace around the key and value is ignored. Conflicting versions fail
 the build regardless of directory order.
 
+PlatformIO `.pio-link` files in these search roots are checked alongside
+ordinary directories. A `symlink://` target in `spec.uri` can be absolute
+or relative to the link's saved `cwd`. The check is stricter than PlatformIO
+for relative targets and stops the build with the link path and reason
+unless the link file specifies an absolute `cwd`. The target library is checked
+directly, without scanning its siblings. Conflicts report the link,
+manifest and version. Missing or non-directory targets produce a warning
+and are skipped. Unreadable or malformed link files stop the build with
+the link path and reason.
+
 The shared environment pins Espressif32 6.9.0, Arduino-ESP32 2.0.17
 (`3.20017.241212+sha.dcc1105b`, bundled Wire 2.0.0), esptool 4.5.1
 (`1.40501.0`) and both Xtensa ESP32-S3 and RISC-V toolchains at
