@@ -1,0 +1,27 @@
+"""Keep the board vendor's local Arduino_GFX dependency at the tested version."""
+
+import sys
+from pathlib import Path
+
+Import("env")
+
+expected = "version=1.5.6"
+checked = []
+for directory in env.GetProjectOption("lib_extra_dirs", []):
+    root = Path(directory)
+    if not root.is_absolute():
+        root = Path(env["PROJECT_DIR"]) / root
+    manifest = root / "GFX_Library_for_Arduino" / "library.properties"
+    checked.append(str(manifest))
+    try:
+        if expected in manifest.read_text(encoding="utf-8").splitlines():
+            break
+    except (OSError, UnicodeError):
+        continue
+else:
+    print(
+        f"Expected Waveshare Arduino_GFX {expected}. See docs/HARDWARE.md.\n"
+        "Checked paths:\n  " + "\n  ".join(checked or ["(no lib_extra_dirs)"]),
+        file=sys.stderr,
+    )
+    env.Exit(1)

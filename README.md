@@ -54,10 +54,9 @@ It supplies GFX Library for Arduino 1.5.6. No host tests enter the firmware.
 
 - Platform espressif32 6.9.0, Arduino-ESP32 2.0.17, framework package
   `3.20017.241212+sha.dcc1105b`, Xtensa toolchain 8.4.0+2021r2-patch5.
-- Board `esp32-s3-devkitc-1`, ESP32-S3 at 240 MHz, 8 MB QIO flash profile
-  at 80 MHz, default_8MB.csv, no PSRAM enabled. The physical board has
-  16 MB flash and a different partition table. These are build commands
-  only. Do not upload the profile's bootloader or partition table to it.
+- Board `esp32-s3-devkitc-1` with Waveshare overrides for 16 MiB QIO flash
+  and 8 MiB OPI PSRAM at 80 MHz. The CPU runs at 240 MHz. The 3 MiB app
+  limit comes from the verified `app3M_fat9M_16MB.csv` table.
 - Both environments define `ARDUINO_USB_CDC_ON_BOOT=1`. The board supplies
   `ARDUINO_ESP32S3_DEV`, `ARDUINO_USB_MODE=1`, `ARDUINO_RUNNING_CORE=1`
   and `ARDUINO_EVENT_RUNNING_CORE=1`. Only provision adds
@@ -70,6 +69,8 @@ pio run -e provision -j 6
 
 Plain `pio run` selects normal. Building provision never writes the device.
 Only run that image on the board for which its coefficients were measured.
+See [hardware verification and recovery](docs/HARDWARE.md) before flashing.
+PlatformIO upload also writes boot and OTA metadata.
 
 ## Local checks
 
