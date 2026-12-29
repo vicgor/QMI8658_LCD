@@ -1,11 +1,32 @@
 """Keep the board vendor's local Arduino_GFX dependency at the tested version."""
 
+import json
+import os
 import sys
 from pathlib import Path
 
 Import("env")
 
 expected = "version=1.5.6"
+
+
+def link_target(link):
+    """Resolve the symlink:// URI relative to PlatformIO's saved working directory."""
+    data = json.loads(link.read_text(encoding="utf-8"))
+    spec = data.get("spec") if isinstance(data, dict) else None
+    uri = spec.get("uri") if isinstance(spec, dict) else None
+    prefix = "symlink://"
+    if not isinstance(uri, str) or not uri.startswith(prefix):
+        raise ValueError("expected a symlink:// URI in spec.uri")
+    target = uri[len(prefix) :]
+    if not target or "\x00" in target:
+        raise ValueError("invalid target path")
+    if not os.path.isabs(target):
+        cwd = data.get("cwd")
+        if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\x00" in cwd:
+            raise ValueError("relative target requires an absolute cwd")
+        target = os.path.normpath(os.path.join(cwd, target))
+    return Path(target)
 
 
 def inspect_library(folder):
@@ -67,14 +88,30 @@ for directory in env.GetProjectOption("lib_extra_dirs", []):
         continue
 
     checked.append(str(root))
-    for folder in folders:
-        if not folder.is_dir() or folder.name == "__cores__":
+    for entry in folders:
+        if entry.name == "__cores__":
+            continue
+        folder = entry
+        if entry.name.endswith(".pio-link") and entry.is_file():
+            try:
+                folder = link_target(entry)
+            except (OSError, ValueError) as error:
+                checked.append(f"{entry}: invalid .pio-link: {error}")
+                invalid = True
+                continue
+            if not folder.is_dir():
+                print(
+                    f"Warning: skipping broken link: {entry} -> {folder}",
+                    file=sys.stderr,
+                )
+                continue
+        elif not folder.is_dir():
             continue
         result = inspect_library(folder)
         if result is not None:
             found = True
             valid, details = result
-            checked.append(details)
+            checked.append(details if folder == entry else f"{entry} -> {details}")
             if not valid:
                 invalid = True
 
