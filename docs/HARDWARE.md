@@ -33,6 +33,10 @@ table, including labels, types, flags and checksum. SHA-256
 | filesystem | SPIFFS 0x670000 + 0x180000 | FFat 0x610000 + 0x9E0000 |
 | coredump | 0x7F0000 + 0x10000 | 0xFF0000 + 0x10000 |
 
+`board_upload.maximum_size` is explicitly set to 3145728 bytes (0x300000).
+Espressif32 6.9.0 replaces this value with the selected app0 size from
+the CSV before checking program size. Keep both values in sync.
+
 No partition migration is required. The old size limit allowed a binary
 to run 192 KiB into app1. A full upload with the old profile could remap
 app1 and the filesystem, and place a crash dump inside FFat. Even with
@@ -72,6 +76,15 @@ Default `pio run` builds only normal. Both builds define
 `qio_opi` SDK detects PSRAM size at boot. Only provision defines
 `QMI8658_PROVISION_CALIBRATION`. See the [host tests](../README.md#local-checks).
 
+## Memory allocation
+
+With Arduino-ESP32 2.0.17, `BOARD_HAS_PSRAM` and successful PSRAM
+initialization, ordinary `malloc` can use external RAM. The qio_opi SDK
+prefers internal memory up to 4096 bytes and external memory above that
+threshold. Allocation can fall back to the other heap. For DMA and display
+transfer buffers use `heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)`
+and check the result before use.
+
 ## Before any device write
 
 These are operator instructions. Obtain explicit approval for the intended
@@ -81,7 +94,11 @@ boot slot and the partition table. Do not reuse offsets on a different
 layout. This board previously booted app0. If OTA has since selected
 app1, stop and check the active slot before proceeding.
 
-The examples use the esptool 4.x CLI (`esptool.py` on PATH). Replace
+The examples use the esptool 4.x CLI tested with 4.11.0 during the
+board investigation. To use the pinned PlatformIO version (4.5.1),
+select the `esptool.py` from package `tool-esptoolpy@1.40501.0` on PATH.
+When multiple versions coexist, the unversioned package directory may
+contain a different release. Replace
 `PORT` with the verified serial port. These inspection commands reset
 the board. Use a new local filename for the partition capture.
 
@@ -125,7 +142,15 @@ After an approved upload, monitor Serial at 115200 baud through a reset.
 Check 16 MB flash, roughly 8192 KB PSRAM, nonzero free PSRAM and free
 heap, the original NVS calibration, successful CTRL9 initialization,
 IMU CAL on the LCD and about 1 g at rest. The SDK permits missing PSRAM,
-so successful boot alone is insufficient. Verify repeated cold starts.
+so successful boot alone is insufficient.
+
+Operator checklist for 5–10 cold starts, on every cycle:
+
+- Disconnect all power sources, wait 10–15 seconds and reconnect power.
+- Capture `POWERON_RESET (0x1)` on Serial. A USB-triggered reset does
+  not confirm a power-on reset.
+- Confirm approximately 8 MB PSRAM and nonzero free PSRAM.
+- Check that the LCD shows `IMU CAL` and updates near 1 g at rest.
 
 If PSRAM fails or the app boot-loops, stop testing. With explicit rollback
 approval, enter ROM download mode (hold BOOT, tap RESET, release BOOT),
