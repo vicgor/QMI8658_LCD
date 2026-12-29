@@ -71,7 +71,9 @@ the build regardless of directory order.
 
 PlatformIO `.pio-link` files in these search roots are checked alongside
 ordinary directories. A `symlink://` target in `spec.uri` can be absolute
-or relative to the link's saved `cwd`. The target library is checked
+or relative to the link's saved `cwd`. The check is stricter than PlatformIO
+for relative targets and stops the build with the link path and reason
+unless the link file specifies an absolute `cwd`. The target library is checked
 directly, without scanning its siblings. Conflicts report the link,
 manifest and version. Missing or non-directory targets produce a warning
 and are skipped. Unreadable or malformed link files stop the build with

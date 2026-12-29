@@ -95,11 +95,15 @@ for directory in env.GetProjectOption("lib_extra_dirs", []):
         if entry.name.endswith(".pio-link") and entry.is_file():
             try:
                 folder = link_target(entry)
-            except (OSError, ValueError) as error:
-                checked.append(f"{entry}: invalid .pio-link: {error}")
+            except (OSError, ValueError, RecursionError) as error:
+                reason = str(error).strip()
+                if isinstance(error, RecursionError) and (not reason or len(reason) > 160):
+                    reason = "JSON nesting too deep"
+                checked.append(f"{entry}: invalid .pio-link: {reason}")
                 invalid = True
                 continue
             if not folder.is_dir():
+                checked.append(f"{entry} -> {folder}: skipped, not a directory")
                 print(
                     f"Warning: skipping broken link: {entry} -> {folder}",
                     file=sys.stderr,

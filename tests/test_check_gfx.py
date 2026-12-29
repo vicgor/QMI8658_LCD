@@ -31,10 +31,15 @@ class CheckGfxTest(unittest.TestCase):
         path.write_text(f"name={name}\n{version}\n", encoding="utf-8")
         return path
 
-    def link(self, directory: str, target: Path) -> Path:
-        path = self.project / directory / "copy.pio-link"
+    def link(
+        self, directory: str, target: Path, name: str = "copy", cwd: str | None = None
+    ) -> Path:
+        path = self.project / directory / f"{name}.pio-link"
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"cwd": str(self.project), "spec": {"uri": f"symlink://{target}"}}
+        data = {
+            "cwd": str(self.project) if cwd is None else cwd,
+            "spec": {"uri": f"symlink://{target}"},
+        }
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
 
@@ -102,9 +107,32 @@ class CheckGfxTest(unittest.TestCase):
         self.check(["libs", "good"], expected_stderr=warning)
         self.assertIn(warning, self.check(["libs"], fails=True))
 
+    def test_link_to_regular_file(self) -> None:
+        target = self.manifest("libs", "version=1.5.6")
+        link = self.link("libs", target)
+        warning = f"Warning: skipping broken link: {link} -> {target}\n"
+        self.check(["libs"], expected_stderr=warning)
+
+    def test_directory_with_link_suffix(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        old = self.manifest("libs", "version=1.5.5", "x.pio-link")
+        message = self.check(["libs"], fails=True)
+        self.assertIn(f"{old}: version=1.5.5", message)
+
+    def test_broken_link_in_conflict_report(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        old = self.manifest("external", "version=1.5.5")
+        self.link("libs", old.parent, name="old")
+        broken = self.link("libs", Path("missing"), cwd=str(old.parent))
+        target = old.parent / "missing"
+        message = self.check(["libs"], fails=True)
+        checked = message.partition("Checked paths:\n")[2]
+        self.assertIn(f"{old}: version=1.5.5", checked)
+        self.assertIn(f"{broken} -> {target}: skipped, not a directory", checked)
+
     def test_malformed_links(self) -> None:
         self.manifest("libs", "version=1.5.6")
-        link = self.link("libs", Path("missing"))
+        link = self.project / "libs" / "copy.pio-link"
         for content in (
             b"\xff",
             b"{",
@@ -114,11 +142,18 @@ class CheckGfxTest(unittest.TestCase):
             b'{"spec":{"uri":"file://other"}}',
             b'{"spec":{"uri":"symlink://"}}',
             b'{"spec":{"uri":"symlink://relative"}}',
+            b'{"cwd":"relcwd","spec":{"uri":"symlink://relative"}}',
+            rb'{"spec":{"uri":"symlink://bad\u0000target"}}',
+            json.dumps(
+                {"cwd": f"{self.project}\x00", "spec": {"uri": "symlink://relative"}}
+            ).encode(),
+            b"[" * 200_000,
         ):
-            with self.subTest(content=content):
+            with self.subTest(content=content[:100]):
                 link.write_bytes(content)
                 message = self.check(["libs"], fails=True)
-                self.assertIn(f"{link}: invalid .pio-link", message)
+                self.assertIn(f"{link}: invalid .pio-link: ", message)
+                self.assertNotIn("Traceback", message)
 
     def test_renamed_conflict_in_either_order(self) -> None:
         old = self.manifest("old", "version=1.5.5", "Arduino_GFX-master")
