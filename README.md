@@ -74,11 +74,11 @@ PlatformIO upload also writes boot and OTA metadata.
 
 ## Local checks
 
-Run the GFX pre-build regression tests with the Python standard library.
-They use temporary manifests and do not start PlatformIO or access hardware.
+Run the GFX pre-build regression tests with the same version parser used
+by PlatformIO Core. They use temporary manifests and do not access hardware.
 
 ```sh
-uv run --no-project python tests/test_check_gfx.py -v
+uv run --no-project --with semantic-version==2.10.0 python tests/test_check_gfx.py -v
 ```
 
 With g++ on PATH, run the following in PowerShell from the sketch directory.

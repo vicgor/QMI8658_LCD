@@ -143,6 +143,30 @@ class CheckGfxTest(unittest.TestCase):
                 link.write_text(json.dumps(data), encoding="utf-8")
                 self.check(["libs"])
 
+    def test_valid_requirements(self) -> None:
+        target = self.manifest("external", "version=1.5.6")
+        link = self.link("libs", target.parent)
+        data = json.loads(link.read_text(encoding="utf-8"))
+        self.check(["libs"])  # Omitted requirements
+        for value in (None, "", "*", "^1.5.0", ">=1.5.0,<2.0.0"):
+            with self.subTest(requirements=value):
+                data["spec"]["requirements"] = value
+                link.write_text(json.dumps(data), encoding="utf-8")
+                self.check(["libs"])
+
+    def test_invalid_requirements(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        link = self.link("libs", Path("missing"))
+        data = json.loads(link.read_text(encoding="utf-8"))
+        for value in ("not-a-version", " ", ">=", "1.5.6 || 2.0.0"):
+            with self.subTest(requirements=value):
+                data["spec"]["requirements"] = value
+                link.write_text(json.dumps(data), encoding="utf-8")
+                message = self.check(["libs"], fails=True)
+                self.assertIn(f"{link}: invalid .pio-link: spec.requirements:", message)
+                self.assertNotIn("Traceback", message)
+                self.assertNotIn("skipping broken link", message)
+
     def test_invalid_spec_fields(self) -> None:
         good = self.manifest("external", "version=1.5.6")
         old = self.manifest("external", "version=1.5.5", "old")

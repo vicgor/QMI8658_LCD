@@ -86,6 +86,13 @@ Optional fields are `owner`, `name`, `requirements` (strings) and `id`
 Unknown fields and `raw` are rejected before resolving the target because
 `raw` can override the URI that the pre-build check inspects.
 
+The check uses PlatformIO Core's `semantic_version.SimpleSpec` parser for
+nonempty `spec.requirements` strings. Omitted, `null` and empty values mean
+no constraint. Expressions such as `^1.5.0` are valid. Whitespace alone or
+`not-a-version` stops the build with the link path, field and reason.
+This validates the expression syntax. The separate Arduino_GFX manifest
+check still requires version 1.5.6.
+
 The shared environment pins Espressif32 6.9.0, Arduino-ESP32 2.0.17
 (`3.20017.241212+sha.dcc1105b`, bundled Wire 2.0.0), esptool 4.5.1
 (`1.40501.0`) and both Xtensa ESP32-S3 and RISC-V toolchains at
