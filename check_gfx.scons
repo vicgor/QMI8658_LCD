@@ -6,6 +6,35 @@ from pathlib import Path
 Import("env")
 
 expected = "version=1.5.6"
+
+
+def inspect_library(folder):
+    manifest = folder / "library.properties"
+    candidate = (
+        folder.name == "GFX_Library_for_Arduino"
+        or (folder / "src/Arduino_GFX_Library.h").is_file()
+        or (folder / "Arduino_GFX_Library.h").is_file()
+    )
+    try:
+        lines = manifest.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError) as error:
+        if candidate:
+            return False, f"{manifest}: {error}"
+        return None
+
+    versions = []
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key.strip() == "name" and value.strip() == "GFX Library for Arduino":
+            candidate = True
+        if key.strip() == "version":
+            versions.append(line)
+    if not candidate:
+        return None
+    details = ", ".join(versions) or "missing version"
+    return versions == [expected], f"{manifest}: {details}"
+
+
 checked = []
 found = False
 invalid = False
@@ -13,22 +42,26 @@ for directory in env.GetProjectOption("lib_extra_dirs", []):
     root = Path(directory).expanduser()
     if not root.is_absolute():
         root = Path(env["PROJECT_DIR"]) / root
-    manifest = root / "GFX_Library_for_Arduino" / "library.properties"
+    checked.append(str(root))
     try:
-        lines = manifest.read_text(encoding="utf-8").splitlines()
+        folders = sorted(root.iterdir())
     except FileNotFoundError:
-        checked.append(f"{manifest}: not found")
         continue
-    except (OSError, UnicodeError) as error:
-        checked.append(f"{manifest}: {error}")
+    except OSError as error:
+        checked.append(str(error))
         invalid = True
         continue
 
-    found = True
-    versions = [line for line in lines if line.partition("=")[0].strip() == "version"]
-    checked.append(f"{manifest}: {', '.join(versions) or 'missing version'}")
-    if versions != [expected]:
-        invalid = True
+    for folder in folders:
+        if not folder.is_dir() or folder.name == "__cores__":
+            continue
+        result = inspect_library(folder)
+        if result is not None:
+            found = True
+            valid, details = result
+            checked.append(details)
+            if not valid:
+                invalid = True
 
 if not found or invalid:
     print(

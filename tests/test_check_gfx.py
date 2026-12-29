@@ -18,10 +18,10 @@ class CheckGfxTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.project = Path(temp.name)
 
-    def manifest(self, directory: str, version: str) -> Path:
-        path = (
-            self.project / directory / "GFX_Library_for_Arduino" / "library.properties"
-        )
+    def manifest(
+        self, directory: str, version: str, folder: str = "GFX_Library_for_Arduino"
+    ) -> Path:
+        path = self.project / directory / folder / "library.properties"
         path.parent.mkdir(parents=True)
         path.write_text(f"name=GFX Library for Arduino\n{version}\n", encoding="utf-8")
         return path
@@ -51,6 +51,15 @@ class CheckGfxTest(unittest.TestCase):
 
     def test_conflict_in_either_order(self) -> None:
         old = self.manifest("old", "version=1.5.5")
+        self.assert_conflict(old)
+
+    def test_renamed_conflict_in_either_order(self) -> None:
+        old = self.manifest("old", "version=1.5.5", "Arduino_GFX-master")
+        (old.parent / "src").mkdir()
+        (old.parent / "src/Arduino_GFX_Library.h").touch()
+        self.assert_conflict(old)
+
+    def assert_conflict(self, old: Path) -> None:
         good = self.manifest("good", "version=1.5.6")
         for paths in (["old", "good"], ["good", "old"]):
             with self.subTest(paths=paths):
@@ -58,6 +67,25 @@ class CheckGfxTest(unittest.TestCase):
                 for path in (old, good):
                     self.assertIn(str(path), message)
                 self.assertIn("version=1.5.5", message)
+
+    def test_renamed_manifest_and_unrelated_library(self) -> None:
+        self.manifest("libs", "version=1.5.6", "renamed")
+        other = self.manifest("libs", "version=2", "other")
+        other.write_text("name=Other\nversion=2\n", encoding="utf-8")
+        self.check(["libs"])
+        self.manifest("libs", "version=1.5.5", "second-copy")
+        self.check(["libs"], fails=True)
+
+    def test_header_identifies_shadow_copy(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        folder = self.project / "libs" / "shadow"
+        (folder / "src").mkdir(parents=True)
+        (folder / "src/Arduino_GFX_Library.h").touch()
+        self.check(["libs"], fails=True)
+        (folder / "library.properties").write_text(
+            "name=Fork\nversion=1.5.5\n", encoding="utf-8"
+        )
+        self.check(["libs"], fails=True)
 
     def test_relative_absolute_and_missing_paths(self) -> None:
         self.manifest("good", "version=1.5.6")
