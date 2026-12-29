@@ -79,6 +79,13 @@ manifest and version. Missing or non-directory targets produce a warning
 and are skipped. Unreadable or malformed link files stop the build with
 the link path and reason.
 
+The link's `spec` object accepts only the fields emitted by PlatformIO
+Core 6.2.0's `PackageSpec.as_dict()`. The `uri` string is required.
+Optional fields are `owner`, `name`, `requirements` (strings) and `id`
+(integer, excluding booleans). Each optional field also accepts `null`.
+Unknown fields and `raw` are rejected before resolving the target because
+`raw` can override the URI that the pre-build check inspects.
+
 The shared environment pins Espressif32 6.9.0, Arduino-ESP32 2.0.17
 (`3.20017.241212+sha.dcc1105b`, bundled Wire 2.0.0), esptool 4.5.1
 (`1.40501.0`) and both Xtensa ESP32-S3 and RISC-V toolchains at

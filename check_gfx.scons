@@ -14,7 +14,19 @@ def link_target(link):
     """Resolve the symlink:// URI relative to PlatformIO's saved working directory."""
     data = json.loads(link.read_text(encoding="utf-8"))
     spec = data.get("spec") if isinstance(data, dict) else None
-    uri = spec.get("uri") if isinstance(spec, dict) else None
+    if not isinstance(spec, dict):
+        raise ValueError("expected a JSON object in spec")
+    # Match PackageSpec.as_dict(). A raw spec can override the inspected URI.
+    for key in spec:
+        if key not in {"uri", "owner", "id", "name", "requirements"}:
+            raise ValueError(f"unsupported field spec.{key}")
+    for key in ("owner", "name", "requirements"):
+        if spec.get(key) is not None and not isinstance(spec[key], str):
+            raise ValueError(f"spec.{key} must be a string or null")
+    if spec.get("id") is not None and type(spec["id"]) is not int:
+        raise ValueError("spec.id must be an integer or null")
+
+    uri = spec.get("uri")
     prefix = "symlink://"
     if not isinstance(uri, str) or not uri.startswith(prefix):
         raise ValueError("expected a symlink:// URI in spec.uri")

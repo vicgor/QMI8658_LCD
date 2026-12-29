@@ -130,6 +130,45 @@ class CheckGfxTest(unittest.TestCase):
         self.assertIn(f"{old}: version=1.5.5", checked)
         self.assertIn(f"{broken} -> {target}: skipped, not a directory", checked)
 
+    def test_platformio_spec_fields(self) -> None:
+        target = self.manifest("external", "version=1.5.6")
+        link = self.link("libs", target.parent)
+        uri = f"symlink://{target.parent}"
+        for fields in (
+            dict(owner=None, id=None, name=None, requirements=None),
+            dict(owner="vendor", id=42, name="GFX", requirements="^1.5.0"),
+        ):
+            with self.subTest(fields=fields):
+                data = {"cwd": str(self.project), "spec": dict(uri=uri, **fields)}
+                link.write_text(json.dumps(data), encoding="utf-8")
+                self.check(["libs"])
+
+    def test_invalid_spec_fields(self) -> None:
+        good = self.manifest("external", "version=1.5.6")
+        old = self.manifest("external", "version=1.5.5", "old")
+        link = self.link("libs", good.parent)
+        for key, value in (
+            ("raw", f"symlink://{old.parent}"),
+            ("raw", None),
+            ("unexpected", True),
+            ("owner", 1),
+            ("name", []),
+            ("requirements", {}),
+            ("id", "42"),
+            ("id", True),
+            ("id", 1.5),
+        ):
+            with self.subTest(key=key, value=value):
+                spec: dict[str, object] = {
+                    "uri": f"symlink://{good.parent}",
+                    key: value,
+                }
+                link.write_text(json.dumps({"spec": spec}), encoding="utf-8")
+                message = self.check(["libs"], fails=True)
+                self.assertIn(f"{link}: invalid .pio-link:", message)
+                self.assertIn(f"spec.{key}", message)
+                self.assertNotIn("Traceback", message)
+
     def test_malformed_links(self) -> None:
         self.manifest("libs", "version=1.5.6")
         link = self.project / "libs" / "copy.pio-link"
