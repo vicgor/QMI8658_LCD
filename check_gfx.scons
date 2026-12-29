@@ -7,20 +7,33 @@ Import("env")
 
 expected = "version=1.5.6"
 checked = []
+found = False
+invalid = False
 for directory in env.GetProjectOption("lib_extra_dirs", []):
-    root = Path(directory)
+    root = Path(directory).expanduser()
     if not root.is_absolute():
         root = Path(env["PROJECT_DIR"]) / root
     manifest = root / "GFX_Library_for_Arduino" / "library.properties"
-    checked.append(str(manifest))
     try:
-        if expected in manifest.read_text(encoding="utf-8").splitlines():
-            break
-    except (OSError, UnicodeError):
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        checked.append(f"{manifest}: not found")
         continue
-else:
+    except (OSError, UnicodeError) as error:
+        checked.append(f"{manifest}: {error}")
+        invalid = True
+        continue
+
+    found = True
+    versions = [line for line in lines if line.partition("=")[0].strip() == "version"]
+    checked.append(f"{manifest}: {', '.join(versions) or 'missing version'}")
+    if versions != [expected]:
+        invalid = True
+
+if not found or invalid:
     print(
-        f"Expected Waveshare Arduino_GFX {expected}. See docs/HARDWARE.md.\n"
+        f"Expected Waveshare Arduino_GFX {expected} in every detected copy. "
+        "See docs/HARDWARE.md.\n"
         "Checked paths:\n  " + "\n  ".join(checked or ["(no lib_extra_dirs)"]),
         file=sys.stderr,
     )
