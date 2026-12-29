@@ -16,21 +16,34 @@ def inspect_library(folder):
         or (folder / "Arduino_GFX_Library.h").is_file()
     )
     try:
-        lines = manifest.read_text(encoding="utf-8-sig").splitlines()
-    except (OSError, UnicodeError) as error:
+        data = manifest.read_bytes()
+    except OSError as error:
         if candidate:
             return False, f"{manifest}: {error}"
         return None
 
+    decode_error = None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeError as error:
+        # Recover only the library identity, never trust a lossy version.
+        decode_error = str(error)
+        text = data.decode("utf-8-sig", errors="replace")
+
     versions = []
-    for line in lines:
+    for line in text.splitlines():
         key, _, value = line.partition("=")
-        if key.strip() == "name" and value.strip() == "GFX Library for Arduino":
+        if (
+            key.strip() == "name"
+            and value.strip().casefold() == "gfx library for arduino"
+        ):
             candidate = True
-        if key.strip() == "version":
-            versions.append(line)
+        if decode_error is None and key.strip() == "version":
+            versions.append(f"version={value.strip()}")
     if not candidate:
         return None
+    if decode_error is not None:
+        return False, f"{manifest}: {decode_error}"
     details = ", ".join(versions) or "missing version"
     return versions == [expected], f"{manifest}: {details}"
 
@@ -42,16 +55,18 @@ for directory in env.GetProjectOption("lib_extra_dirs", []):
     root = Path(directory).expanduser()
     if not root.is_absolute():
         root = Path(env["PROJECT_DIR"]) / root
-    checked.append(str(root))
     try:
         folders = sorted(root.iterdir())
     except FileNotFoundError:
+        checked.append(str(root))
+        print(f"Warning: skipping missing lib_extra_dirs path: {root}", file=sys.stderr)
         continue
     except OSError as error:
-        checked.append(str(error))
+        checked.append(f"{root}: {error}")
         invalid = True
         continue
 
+    checked.append(str(root))
     for folder in folders:
         if not folder.is_dir() or folder.name == "__cores__":
             continue

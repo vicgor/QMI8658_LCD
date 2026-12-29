@@ -19,14 +19,20 @@ class CheckGfxTest(unittest.TestCase):
         self.project = Path(temp.name)
 
     def manifest(
-        self, directory: str, version: str, folder: str = "GFX_Library_for_Arduino"
+        self,
+        directory: str,
+        version: str,
+        folder: str = "GFX_Library_for_Arduino",
+        name: str = "GFX Library for Arduino",
     ) -> Path:
         path = self.project / directory / folder / "library.properties"
         path.parent.mkdir(parents=True)
-        path.write_text(f"name=GFX Library for Arduino\n{version}\n", encoding="utf-8")
+        path.write_text(f"name={name}\n{version}\n", encoding="utf-8")
         return path
 
-    def check(self, paths: list[str], *, fails: bool = False) -> str:
+    def check(
+        self, paths: list[str], *, fails: bool = False, expected_stderr: str = ""
+    ) -> str:
         env = MagicMock()
         env.__getitem__.return_value = str(self.project)
         env.GetProjectOption.return_value = paths
@@ -42,10 +48,9 @@ class CheckGfxTest(unittest.TestCase):
             else:
                 self.assertFalse(fails, "unexpectedly accepted the library directories")
                 env.Exit.assert_not_called()
-                self.assertEqual(stderr.getvalue(), "")
+                self.assertEqual(stderr.getvalue(), expected_stderr)
         if fails:
             env.Exit.assert_called_once_with(1)
-            self.assertIn("version=1.5.6", stderr.getvalue())
             self.assertIn("docs/HARDWARE.md", stderr.getvalue())
         return stderr.getvalue()
 
@@ -64,14 +69,12 @@ class CheckGfxTest(unittest.TestCase):
         for paths in (["old", "good"], ["good", "old"]):
             with self.subTest(paths=paths):
                 message = self.check(paths, fails=True)
-                for path in (old, good):
-                    self.assertIn(str(path), message)
-                self.assertIn("version=1.5.5", message)
+                self.assertIn(f"{old}: version=1.5.5", message)
+                self.assertIn(f"{good}: version=1.5.6", message)
 
     def test_renamed_manifest_and_unrelated_library(self) -> None:
         self.manifest("libs", "version=1.5.6", "renamed")
-        other = self.manifest("libs", "version=2", "other")
-        other.write_text("name=Other\nversion=2\n", encoding="utf-8")
+        self.manifest("libs", "version=2", "other", name="Other")
         self.check(["libs"])
         self.manifest("libs", "version=1.5.5", "second-copy")
         self.check(["libs"], fails=True)
@@ -90,8 +93,63 @@ class CheckGfxTest(unittest.TestCase):
     def test_relative_absolute_and_missing_paths(self) -> None:
         self.manifest("good", "version=1.5.6")
         self.check(["good"])
-        self.check(["missing", str(self.project / "good")])
-        self.check(["missing", "good"])
+        warning = f"Warning: skipping missing lib_extra_dirs path: {self.project / 'missing'}\n"
+        self.check(["missing", str(self.project / "good")], expected_stderr=warning)
+        self.check(["missing", "good"], expected_stderr=warning)
+        self.check(["good", "missing"], expected_stderr=warning)
+
+    def test_version_whitespace(self) -> None:
+        for directory, version in (
+            ("spaces", "version = 1.5.6"),
+            ("tail", "version=1.5.6 "),
+        ):
+            with self.subTest(version=version):
+                self.manifest(directory, version)
+                self.check([directory])
+
+    def test_file_as_search_root(self) -> None:
+        self.manifest("good", "version=1.5.6")
+        path = self.project / "file"
+        path.touch()
+        with self.assertRaises(OSError) as error:
+            list(path.iterdir())
+        message = self.check(["good", "file"], fails=True)
+        self.assertIn(f"{path}: {error.exception}", message)
+
+    def test_reserved_cores_directory(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        self.manifest("libs", "version=1.5.5", "__cores__")
+        self.check(["libs"])
+
+    def test_bom_and_crlf(self) -> None:
+        path = self.manifest("libs", "version=1.5.6", "renamed")
+        path.write_bytes(
+            "name=GFX Library for Arduino\r\nversion=1.5.6\r\n".encode("utf-8-sig")
+        )
+        self.check(["libs"])
+
+    def test_header_only_candidate_with_valid_version(self) -> None:
+        path = self.manifest("libs", "version=1.5.6", "fork", name="Fork")
+        (path.parent / "Arduino_GFX_Library.h").touch()
+        self.check(["libs"])
+
+    def test_non_utf8_manifest_name(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        other = self.manifest("libs", "version=2", "other", name="Other")
+        other.write_bytes(b"comment=\xff\n" + other.read_bytes())
+        self.check(["libs"])
+        path = self.manifest("libs", "version=1.5.5", "renamed")
+        path.write_bytes(b"comment=\xff\n" + path.read_bytes())
+        message = self.check(["libs"], fails=True)
+        self.assertIn(f"{path}: ", message)
+        self.assertIn("decode", message)
+
+    def test_lowercase_manifest_name(self) -> None:
+        self.manifest("libs", "version=1.5.6")
+        path = self.manifest(
+            "libs", "version=1.5.5", "renamed", name="gfx library for arduino"
+        )
+        self.assertIn(f"{path}: version=1.5.5", self.check(["libs"], fails=True))
 
     def test_matching_copies(self) -> None:
         for directory in ("first", "second"):
