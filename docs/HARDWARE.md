@@ -166,7 +166,8 @@ The current sketch does not print the running address. The pinned
 Arduino-ESP32 2.0.17 SDK reports ESP-IDF v4.4.7-dirty, with bootloader
 logging disabled and app rollback enabled. The installed bootloader was
 preserved and its exact configuration is unverified. If neither source
-of running-slot evidence is available, **stop before writing**.
+of running-slot evidence is available, **stop the routine update**.
+For a failed update, follow [emergency recovery](#emergency-recovery).
 
 **Selected slot.** Only after matching the captured table digest above,
 locate the `data/ota` entry in the matching `app3M_fat9M_16MB.csv`.
@@ -182,16 +183,22 @@ from pathlib import Path
 data = Path('device-otadata.bin').read_bytes()
 if len(data) != 0x2000:
     raise SystemExit('STOP: expected exactly 8192 bytes')
+states = {0: 'NEW', 1: 'PENDING_VERIFY', 2: 'VALID', 3: 'INVALID',
+          4: 'ABORTED', 0xffffffff: 'UNDEFINED'}
 for offset in (0, 0x1000):
     record = data[offset:offset+32]
     seq, state, stored = struct.unpack('<I20xII', record)
     crc = zlib.crc32(record[:4], 0xffffffff)
-    print(f'{offset:#06x} seq={seq} state={state:#010x} stored={stored:#010x} computed={crc:#010x} match={stored == crc} erased={record == bytes([255])*32}')
+    name = states.get(state, 'UNKNOWN')
+    print(f'{offset:#06x} seq={seq} state={name}({state:#010x}) '
+          f'stored={stored:#010x} computed={crc:#010x} '
+          f'crc_ok={stored == crc} erased={record == bytes([255])*32}')
 "
 ```
 
 Each sector starts with a 32-byte little-endian record. CRC covers only
-the four sequence bytes, excluding the label and state. Interpret both
+the four sequence bytes, excluding the label and state. **`crc_ok=True`
+alone cannot establish eligibility or identify the running slot.** Interpret both
 records using the ESP-IDF v4.4.7 [selection helpers](https://github.com/espressif/esp-idf/blob/v4.4.7/components/bootloader_support/src/bootloader_common_loader.c)
 and [boot and fallback logic](https://github.com/espressif/esp-idf/blob/v4.4.7/components/bootloader_support/src/bootloader_utility.c).
 
@@ -221,14 +228,20 @@ Examples from the SDK and synthetic data (decimal sequence / hex state / hex CRC
 | 1 / FFFFFFFF / 4743989A | 0 / FFFFFFFF / FFFFFFFF | SDK default, app0 selected, require running app0 |
 | 1 / 2 / 4743989A | 2 / 2 / 55F63774 | app1 selected, stop |
 | 3 / 2 / ED4A5011 | 2 / 2 / 55F63774 | app0 selected, stop if app1 actually ran |
+| 3 / 3 / ED4A5011 | 2 / 2 / 55F63774 | INVALID excluded, app1 selected, stop |
+| 3 / 4 / ED4A5011 | 2 / 2 / 55F63774 | ABORTED excluded, app1 selected, stop |
+| 3 / 1 / ED4A5011 | 2 / 2 / 55F63774 | PENDING_VERIFY, stop even with a matching CRC |
+| 3 / 2 / ED4A5011 | 3 / 2 / ED4A5011 | Tied sequences, stop despite the loader's tie-break |
 | 1 / 2 / 4743989A | 2 / 2 / 00000000 | Bad second CRC, stop |
 | erased | erased | No confirmed selection, stop |
 
 ## Application only (preferred)
 
-**Proceed only if both selected and running slots are confirmed as app0.**
+**For a routine update, proceed only if both selected and running slots are confirmed as app0.**
 Stop on app1, conflicting or missing evidence, or uncertain bootloader
 behavior. Repeat the checks after any intervening normal boot or OTA change.
+Keep the running-slot evidence, verified table digest and private otadata
+capture from this preflight with the known-good binary and its checksum.
 
 With approval for app0, close the serial monitor and write just the normal
 application. The selected range excludes NVS and OTA metadata.
@@ -267,11 +280,26 @@ Operator checklist for 5–10 cold starts, on every cycle:
 - Confirm approximately 8 MB PSRAM and nonzero free PSRAM.
 - Check that the LCD shows `IMU CAL` and updates near 1 g at rest.
 
-If PSRAM fails or the app boot-loops, stop testing. With explicit rollback
-approval, enter ROM download mode (hold BOOT, tap RESET, release BOOT),
-recheck the port and table, then repeat the app-only write and verify
-with the saved known-good binary. If metadata differs or calibration is
-missing, stop and inspect before attempting any separate recovery.
+### Emergency recovery
+
+If PSRAM fails or the app boot-loops, stop testing. Recovery is limited to
+undoing the last documented app0-only write on the same board.
+
+1. Recheck the board and port. Confirm the running slot as app0 before
+   entering ROM. If a boot loop prevents fresh confirmation, only the
+   recorded proof that app0 was running immediately before that write can
+   substitute for it. Stop for separate diagnosis on any missing evidence,
+   intervening update, observed app1 boot, conflicting data, missing
+   calibration or uncertainty about the recovery target.
+2. Enter ROM download mode and repeat the read-only table and otadata
+   checks above using fresh filenames.
+3. Require the verified table digest, a byte-for-byte match with the
+   pre-update otadata capture and an unambiguous app0 selection. Verify
+   the saved normal binary against its pre-update checksum and image limits.
+4. Obtain separate operator approval for rollback. Use the app-only write
+   and verify commands with the saved binary path in **both** commands.
+   Repeat the startup checks above.
+
 Arduino-ESP32 2.0.17 can erase and reinitialize NVS before setup on
 `ESP_ERR_NVS_NO_FREE_PAGES` or `ESP_ERR_NVS_NEW_VERSION_FOUND`.
 Avoid booting against a known incompatible NVS partition. The application's
