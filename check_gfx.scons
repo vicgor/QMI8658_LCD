@@ -5,6 +5,8 @@ import os
 import sys
 from pathlib import Path
 
+from semantic_version import SimpleSpec
+
 Import("env")
 
 expected = "version=1.5.6"
@@ -30,6 +32,13 @@ def link_target(link):
     prefix = "symlink://"
     if not isinstance(uri, str) or not uri.startswith(prefix):
         raise ValueError("expected a symlink:// URI in spec.uri")
+    # PackageSpec treats null and the empty string as no constraint.
+    requirements = spec.get("requirements")
+    if requirements:
+        try:
+            SimpleSpec(requirements)
+        except ValueError as error:
+            raise ValueError(f"spec.requirements: {error}") from error
     target = uri[len(prefix) :]
     if not target or "\x00" in target:
         raise ValueError("invalid target path")
