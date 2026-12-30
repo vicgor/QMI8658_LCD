@@ -127,20 +127,22 @@ These are operator instructions. Obtain explicit approval for the intended
 write and use a stable power supply. Keep a known-good normal binary and
 its checksum off-device. Verify the port, the target board, the current
 boot slot and the partition table. Do not reuse offsets on a different
-layout. This board previously booted app0. If OTA has since selected
-app1, stop and check the active slot before proceeding.
+layout. Before resetting the board, save evidence of the running slot
+as described [below](#verify-the-ota-slot). A previous app0 boot is insufficient.
 
 The examples use the esptool 4.x CLI tested with 4.11.0 during the
 board investigation. To use the pinned PlatformIO version (4.5.1),
 select the `esptool.py` from package `tool-esptoolpy@1.40501.0` on PATH.
 When multiple versions coexist, the unversioned package directory may
 contain a different release. Replace
-`PORT` with the verified serial port. These inspection commands reset
-the board. Use a new local filename for the partition capture.
+`PORT` with the verified serial port. Enter ROM download mode (hold BOOT,
+tap RESET, release BOOT). The device reads below leave the chip in ROM
+to avoid booting between captures. A normal boot can change OTA state.
+Use fresh local filenames outside the repository and keep captures private.
 
 ```sh
-esptool.py --chip esp32s3 --port PORT --no-stub flash_id
-esptool.py --chip esp32s3 --port PORT --no-stub read_flash 0x8000 0xC00 device-partitions.bin
+esptool.py --chip esp32s3 --port PORT --before no_reset --after no_reset --no-stub flash_id
+esptool.py --chip esp32s3 --port PORT --before no_reset --after no_reset --no-stub read_flash 0x8000 0xC00 device-partitions.bin
 esptool.py --chip esp32s3 image_info --version 2 .pio/build/normal/firmware.bin
 ```
 
@@ -149,7 +151,84 @@ against the digest above. Stop on any mismatch. Check that firmware.bin
 fits in 0x300000 bytes and that the image targets ESP32-S3, 16 MB, 80 MHz.
 Do not proceed on a secured or encrypted board without its approved process.
 
+### Verify the OTA slot
+
+**Running slot.** Before entering ROM, record the address reported by
+`esp_ota_get_running_partition()->address` if the running firmware exposes
+it. Alternatively, use the final bootloader INFO line
+`Loaded app from partition at offset 0x10000` followed by successful app
+startup on that same boot. Offset `0x310000` means app1 on this layout.
+The loader can try another image if the preferred one fails validation.
+`esp_ota_get_boot_partition()`, ROM load addresses and an LCD showing
+`IMU CAL` cannot establish which image ran.
+
+The current sketch does not print the running address. The pinned
+Arduino-ESP32 2.0.17 SDK reports ESP-IDF v4.4.7-dirty, with bootloader
+logging disabled and app rollback enabled. The installed bootloader was
+preserved and its exact configuration is unverified. If neither source
+of running-slot evidence is available, **stop before writing**.
+
+**Selected slot.** Only after matching the captured table digest above,
+locate the `data/ota` entry in the matching `app3M_fat9M_16MB.csv`.
+Here it is `otadata` at 0xE000, length 0x2000, with two application
+slots (`ota_0`, `ota_1`) and no factory partition. Read only that range
+while still in ROM. Run the decoder in the capture directory.
+
+```sh
+esptool.py --chip esp32s3 --port PORT --before no_reset --after no_reset --no-stub read_flash 0xE000 0x2000 device-otadata.bin
+uv run --no-project python -c "
+import struct, zlib
+from pathlib import Path
+data = Path('device-otadata.bin').read_bytes()
+if len(data) != 0x2000:
+    raise SystemExit('STOP: expected exactly 8192 bytes')
+for offset in (0, 0x1000):
+    record = data[offset:offset+32]
+    seq, state, stored = struct.unpack('<I20xII', record)
+    crc = zlib.crc32(record[:4], 0xffffffff)
+    print(f'{offset:#06x} seq={seq} state={state:#010x} stored={stored:#010x} computed={crc:#010x} match={stored == crc} erased={record == bytes([255])*32}')
+"
+```
+
+Each sector starts with a 32-byte little-endian record. CRC covers only
+the four sequence bytes, excluding the label and state. Interpret both
+records using the ESP-IDF v4.4.7 [selection helpers](https://github.com/espressif/esp-idf/blob/v4.4.7/components/bootloader_support/src/bootloader_common_loader.c)
+and [boot and fallback logic](https://github.com/espressif/esp-idf/blob/v4.4.7/components/bootloader_support/src/bootloader_utility.c).
+
+- Ignore erased records. The loader rejects sequence `0xffffffff`, a CRC
+  mismatch, INVALID (3) and ABORTED (4). VALID (2) and UNDEFINED
+  (`0xffffffff` in the **state** field) can participate.
+- With rollback enabled, a selected NEW (0) becomes PENDING_VERIFY (1).
+  An unconfirmed pending entry becomes ABORTED on the next normal boot.
+- The largest eligible sequence wins (first record on a tie).
+  Map it with `((seq - 1) & 0xffffffff) % 2` (unsigned subtraction).
+  Odd sequences select app0 and even sequences select app1.
+  Sector position does not identify a slot.
+  With both records erased the loader tries app0 first and may initialize
+  metadata after finding a bootable image.
+- The pinned framework's `boot_app0.bin` pairs sequence 1 with sequence
+  **0**. Both have UNDEFINED state and matching CRCs. The second record
+  is not erased and loses to sequence 1. Accept zero only in this exact
+  record pair for this preflight. Never assume a lone zero means app0.
+- Otherwise, stop on a non-erased record with bad CRC, zero or
+  reserved sequence, unknown or transitional state, tied sequences or
+  no eligible record, even if the loader could still choose an image.
+
+Examples from the SDK and synthetic data (decimal sequence / hex state / hex CRC):
+
+| First record | Second record | Decision |
+| --- | --- | --- |
+| 1 / FFFFFFFF / 4743989A | 0 / FFFFFFFF / FFFFFFFF | SDK default, app0 selected, require running app0 |
+| 1 / 2 / 4743989A | 2 / 2 / 55F63774 | app1 selected, stop |
+| 3 / 2 / ED4A5011 | 2 / 2 / 55F63774 | app0 selected, stop if app1 actually ran |
+| 1 / 2 / 4743989A | 2 / 2 / 00000000 | Bad second CRC, stop |
+| erased | erased | No confirmed selection, stop |
+
 ## Application only (preferred)
+
+**Proceed only if both selected and running slots are confirmed as app0.**
+Stop on app1, conflicting or missing evidence, or uncertain bootloader
+behavior. Repeat the checks after any intervening normal boot or OTA change.
 
 With approval for app0, close the serial monitor and write just the normal
 application. The selected range excludes NVS and OTA metadata.
