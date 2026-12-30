@@ -72,6 +72,22 @@ Only run that image on the board for which its coefficients were measured.
 See [hardware verification and recovery](docs/HARDWARE.md) before flashing.
 PlatformIO upload also writes boot and OTA metadata.
 
+## Continuous integration
+
+[CI](.github/workflows/ci.yml) runs on pull requests targeting `main`
+and pushes to `main`. It reports five checks on Ubuntu 24.04: the GFX
+suite, native C++ tests in each mode and both PlatformIO builds.
+The firmware jobs use a sparse checkout of Arduino_GFX from the
+pinned Waveshare checkout. No board, serial port or upload is involved.
+
+To reproduce the checks locally, run the tests below and build with the
+sibling checkout described above. CI uses uv 0.11.3 with Python 3.12.
+
+```sh
+uv tool run --python 3.12 --from platformio==6.2.0 pio run -e normal -j 6
+uv tool run --python 3.12 --from platformio==6.2.0 pio run -e provision -j 6
+```
+
 ## Local checks
 
 PlatformIO Core 6.2.0 includes the version parser for normal builds.
@@ -80,7 +96,7 @@ provides the tested parser version without a global install. The tests
 use temporary manifests and do not access hardware.
 
 ```sh
-uv run --no-project --with semantic-version==2.10.0 python tests/test_check_gfx.py -v
+uv run --python 3.12 --no-project --with semantic-version==2.10.0 python tests/test_check_gfx.py -v
 ```
 
 With g++ on PATH, run the following in PowerShell from the sketch directory.
