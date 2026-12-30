@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: GFX regression tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.3"
+          enable-cache: false
+      - run: uv run --python 3.12 --no-project --with semantic-version==2.10.0 python tests/test_check_gfx.py -v
+
+  native:
+    name: Native C++ (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, provision]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile and run IMU and recovery tests
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          flags=()
+          if [[ "$MODE" == provision ]]; then
+            flags+=(-DQMI8658_PROVISION_CALIBRATION)
+          fi
+          for test in test_imu test_recovery; do
+            echo "Running $test ($MODE)"
+            g++ -std=c++11 -Itests/fakes "${flags[@]}" "tests/$test.cpp" -o "$RUNNER_TEMP/$test"
+            "$RUNNER_TEMP/$test"
+          done
+
+  firmware:
+    name: PlatformIO (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, provision]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: QMI8658_LCD
+          persist-credentials: false
+      - name: Check out Waveshare Arduino_GFX 1.5.6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: waveshareteam/ESP32-S3-LCD-1.9
+          ref: 0d79f909069ebe40ef653fd8fc2cc2485a771480
+          path: ESP32-S3-LCD-1.9
+          sparse-checkout: 01_Arduino_Libraries/GFX_Library_for_Arduino
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.3"
+          enable-cache: false
+      - name: Build firmware
+        working-directory: QMI8658_LCD
+        run: uv tool run --python 3.12 --from platformio==6.2.0 pio run -e ${{ matrix.mode }} -j 6
